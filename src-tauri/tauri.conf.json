@@ -1,12 +1,12 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "零感卷轴",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "identifier": "cn.zerosensescroll.writer",
   "build": { "beforeDevCommand": "npm run dev", "devUrl": "http://127.0.0.1:1420", "beforeBuildCommand": "npm run build", "frontendDist": "../dist" },
   "app": {
     "windows": [{ "title": "零感卷轴", "width": 1440, "height": 920, "minWidth": 960, "minHeight": 620, "browserAcceleratorKeys": false, "zoomHotkeysEnabled": false }],
     "security": { "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: data:; font-src 'self' data:; connect-src ipc: http://ipc.localhost" }
   },
-  "bundle": { "active": true, "targets": "all", "category": "Productivity", "shortDescription": "私密、安静的 Markdown 写作空间", "android": { "minSdkVersion": 26, "versionCode": 10000 } }
+  "bundle": { "active": true, "targets": "all", "category": "Productivity", "shortDescription": "私密、安静的 Markdown 写作空间", "android": { "minSdkVersion": 26, "versionCode": 10100 } }
 }

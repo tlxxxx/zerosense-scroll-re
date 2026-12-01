@@ -1,6 +1,6 @@
 {
   "name": "zerosense-scroll",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "零感卷轴 · 私密 Markdown 写作与多端同步",
   "repository": { "type": "git", "url": "git+https://github.com/tlxxxx/zerosense-scroll-re.git" },
   "private": true,

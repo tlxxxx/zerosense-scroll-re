@@ -81,3 +81,60 @@ pub async fn save(app: &tauri::AppHandle, filename: &str, mime: &str, bytes: &[u
     ).await.map_err(|error| error.to_string())?;
     Ok(result.selected)
 }
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct BackupDirectory {
+    pub label: String,
+    destination: String,
+}
+
+#[cfg(not(target_os = "android"))]
+pub async fn choose_backup(_app: &tauri::AppHandle) -> Result<Option<BackupDirectory>, String> {
+    let selected = rfd::AsyncFileDialog::new().set_title("选择云同步下载备份目录").pick_folder().await;
+    let Some(selected) = selected else { return Ok(None); };
+    let path = selected.path();
+    let destination = path.to_str().ok_or("备份目录路径无法保存")?.to_owned();
+    if !path.is_absolute() || !path.is_dir() { return Err("请选择有效的备份目录".into()); }
+    tempfile::NamedTempFile::new_in(path).map_err(|_| "备份目录不可写")?;
+    Ok(Some(BackupDirectory { label: destination.clone(), destination }))
+}
+
+#[cfg(not(target_os = "android"))]
+pub async fn write_backup(
+    _app: &tauri::AppHandle, directory: &BackupDirectory, name: &str, bytes: &[u8],
+) -> Result<String, String> {
+    let path = PathBuf::from(&directory.destination).join(name);
+    atomic_write(&path, bytes).map_err(|error| format!("下载前备份失败，请检查备份目录（{error}）"))?;
+    Ok(path.display().to_string())
+}
+
+#[cfg(target_os = "android")]
+pub async fn mobile_command<T: serde::de::DeserializeOwned>(
+    app: &tauri::AppHandle, command: &str, args: serde_json::Value,
+) -> Result<T, String> {
+    app.state::<PluginHandle<Wry>>().run_mobile_plugin_async(command, args)
+        .await.map_err(|error| error.to_string())
+}
+
+#[cfg(target_os = "android")]
+pub async fn choose_backup(app: &tauri::AppHandle) -> Result<Option<BackupDirectory>, String> {
+    #[derive(serde::Deserialize)]
+    struct Selection { directory: Option<BackupDirectory> }
+    let result: Selection = mobile_command(app, "chooseBackup", json!({})).await?;
+    Ok(result.directory)
+}
+
+#[cfg(target_os = "android")]
+pub async fn write_backup(
+    app: &tauri::AppHandle, directory: &BackupDirectory, name: &str, bytes: &[u8],
+) -> Result<String, String> {
+    #[derive(serde::Deserialize)]
+    struct Saved { filename: String }
+    let temp = staging(app)?;
+    let path = temp.path().join("backup.zsv");
+    atomic_write(&path, bytes)?;
+    let saved: Saved = mobile_command(app, "writeBackup", json!({
+        "source": path, "filename": name, "mime": "application/octet-stream", "destination": directory.destination,
+    })).await.map_err(|error| format!("下载前备份失败，请检查备份目录（{error}）"))?;
+    Ok(format!("{} / {}", directory.label, saved.filename))
+}

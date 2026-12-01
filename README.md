@@ -17,10 +17,17 @@
 在每台设备创建或登录本机账户，从「文库 → 多端同步」进入。文稿、小说、章节、分组及快捷键都包含在加密同步包中。各设备共用同步口令，各自管理本机账户密码和恢复密钥。
 
 - **本地导入导出**。导出 `.zsv` 后，通过 U 盘、局域网传输或系统分享带到另一台设备。在目标设备导入并输入同一同步口令。导入会替换当前文库，提交前会创建本机快照。
-- **WebDAV**。输入已存在目录下的完整 HTTPS 文件地址，例如 `https://dav.example.com/writing/zerosense.zsv`。填写服务的用户名和密码或应用密码，再点击「立即同步」。首次只在云端空白时上传，或在本机空文库时下载。两端都有不同内容时会要求选择。更新云端已有文件需要服务器提供强 ETag 并支持条件写入。
-- **OneDrive 和 Google 云端硬盘**。登录对应客户端后，将加密同步包导出至同步目录，在另一台设备等文件到达后导入。Android 上如果服务出现在系统文件选择器中，可直接选中。也可以先用网盘客户端下载同步包，再从本地导入。此方式由各网盘客户端传输文件。
+- **WebDAV**。填写已存在目录下的完整 HTTPS 文件地址，例如 `https://dav.example.com/writing/zerosense.zsv`，再保存用户名和密码或应用密码。覆盖已有云端文件时，服务器需要提供强 ETag 并支持条件写入。
+- **OneDrive 和 Google 云端硬盘**。在应用里选择「登录并授权」。OneDrive 打开浏览器，请在网页上输入应用显示的登录代码。Google 云端硬盘在 Windows 上打开浏览器，在 Android 上打开 Google 授权界面。各设备须选择相同的云账号及应用注册。已授权的应用同步目录使用固定文件名 `zerosense.zsv`。以前手动存放在网盘其他目录的同步包可通过「本地加密导入导出」导入，再上传到应用同步目录。
 
-同步口令不会随同步包发送。忘记同步口令时，可以从仍能解锁原文库的设备重新导出。
+「上传」以本机文库替换云端同步包。「下载」以云端同步包替换本机文库。登录本机账户时，如果尚未设置备份目录，应用会提醒选择。下载验证云端同步包后，会在该目录写入一份独立的加密 `.zsv` 备份，备份成功后才更新本机文库。需要恢复时，可用下载时填写的同步口令导入该备份。每次上传或下载结束都会弹窗提示。
+
+WebDAV 连接信息和云盘授权以当前本机文库密钥加密保存。同步口令由用户输入，不会随包发送或保存在连接设置中。
+
+### 云盘 OAuth 配置
+
+- **OneDrive**。在 Microsoft Entra 注册支持目标 Microsoft 帐户类型的公共客户端应用，启用公共客户端流，并设置 Microsoft Graph 委托权限 `Files.ReadWrite.AppFolder`。构建时可设置 `ZEROSENSE_ONEDRIVE_CLIENT_ID`，也可以在授权界面填写注册所得的应用客户端 ID。[注册和授权流程](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-device-code)
+- **Google 云端硬盘**。在同一个 Google Cloud 项目启用 Drive API、配置 OAuth 同意屏幕，并为 Windows 创建「桌面应用」客户端。构建 Windows 版本时可设置 `ZEROSENSE_GOOGLE_CLIENT_ID` 和 `ZEROSENSE_GOOGLE_CLIENT_SECRET`，也可以在授权界面填写这两项。为 Android 添加对应包名 `cn.zerosensescroll.writer` 和 APK 签名证书 SHA-1 的 Android OAuth 客户端。Android 设备需要 Google Play 服务。[桌面授权](https://developers.google.com/identity/protocols/oauth2/native-app) · [Android 授权](https://developer.android.com/identity/authorization)
 
 ## 小说与章节
 

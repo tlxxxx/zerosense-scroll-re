@@ -3,10 +3,30 @@ package cn.zerosensescroll.writer
 import android.os.Bundle
 import android.view.View
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.ActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 
 class MainActivity : TauriActivity() {
+  private var onGoogleAuthorization: ((ActivityResult) -> Unit)? = null
+  private val googleAuthorization = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+    val callback = onGoogleAuthorization
+    onGoogleAuthorization = null
+    callback?.invoke(result)
+  }
+
+  fun launchGoogleAuthorization(request: IntentSenderRequest, callback: (ActivityResult) -> Unit) {
+    check(onGoogleAuthorization == null) { "Google 授权已在进行" }
+    onGoogleAuthorization = callback
+    try {
+      googleAuthorization.launch(request)
+    } catch (error: Exception) {
+      onGoogleAuthorization = null
+      throw error
+    }
+  }
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)

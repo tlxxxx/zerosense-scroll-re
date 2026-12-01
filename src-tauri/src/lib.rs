@@ -327,9 +327,12 @@ pub fn run() {
     let builder = builder.plugin(files::android_plugin());
     builder
         .manage(AppState::default())
+        .manage(sync::DeviceAuthorization::default())
         .invoke_handler(tauri::generate_handler![register, login, get_data, save_data, logout, reset_password, change_password,
             transfer::snapshot_create, transfer::snapshot_list, transfer::snapshot_restore, transfer::export_documents, transfer::import_documents,
-            sync::sync_export, sync::sync_import, sync::sync_webdav])
+            sync::sync_export, sync::sync_import, sync::cloud::sync_settings, sync::cloud::sync_choose_backup,
+            sync::cloud::sync_save_webdav, sync::cloud::sync_cloud, sync::oauth::sync_onedrive_begin, sync::oauth::sync_onedrive_open,
+            sync::oauth::sync_onedrive_poll, sync::oauth::sync_onedrive_cancel, sync::oauth::sync_google_connect, sync::oauth::sync_disconnect])
         .run(tauri::generate_context!())
         .expect("error while running Zero Sense Scroll");
 }

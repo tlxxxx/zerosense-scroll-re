@@ -5,6 +5,10 @@ use reqwest::{
     StatusCode, Url,
 };
 use sha2::Digest;
+
+pub(crate) mod cloud;
+pub(crate) mod oauth;
+pub use oauth::DeviceAuthorization;
 use std::{io::Read, time::Duration};
 
 const MAGIC: &[u8; 8] = b"ZSVSYNC1";
@@ -57,10 +61,10 @@ fn checked_load(
 }
 
 fn replace_library(
-    dir: &PathBuf, state: &AppState, account: &str, token: &str, expected: &str, data: &Value,
+    dir: &PathBuf, state: &AppState, account: &str, token: &str, expected: &str, data: &Value, renew_session: bool,
 ) -> Result<(), String> {
-    let active = state.0.lock().map_err(|_| "账户状态不可用")?;
-    let session = active.as_ref().ok_or("请先登录")?;
+    let mut active = state.0.lock().map_err(|_| "账户状态不可用")?;
+    let session = active.as_mut().ok_or("请先登录")?;
     verify_session(session, account, token)?;
     let current = transfer::load(dir, session)?;
     if document_digest(&current)? != expected { return Err("本机文库已变化，请重新同步".into()); }
@@ -68,6 +72,7 @@ fn replace_library(
         transfer::create_snapshot(dir, session)?;
         transfer::store(dir, session, data)?;
     }
+    if renew_session { session.token = uuid(); }
     Ok(())
 }
 
@@ -96,146 +101,8 @@ pub async fn sync_import(
     let file = fs::File::open(path).map_err(|_| "无法读取同步包")?;
     let data = tauri::async_runtime::spawn_blocking(move || unseal(&read_package(file)?, &passphrase))
         .await.map_err(|_| "无法完成同步包解密")??;
-    replace_library(&dir, &state, &account_id, &session_token, &expected, &data)?;
+    replace_library(&dir, &state, &account_id, &session_token, &expected, &data, false)?;
     Ok(true)
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WebDavRequest {
-    url: String,
-    username: String,
-    password: String,
-    passphrase: String,
-    choice: Option<String>,
-    expected_local: Option<String>,
-    expected_remote: Option<String>,
-}
-
-impl Drop for WebDavRequest {
-    fn drop(&mut self) {
-        use zeroize::Zeroize;
-        self.password.zeroize();
-        self.passphrase.zeroize();
-    }
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SyncResult {
-    status: &'static str,
-    local_hash: String,
-    remote_hash: Option<String>,
-    baseline_recorded: bool,
-}
-
-fn webdav_url(value: &str) -> Result<Url, String> {
-    let url = Url::parse(value.trim()).map_err(|_| "请输入完整的 WebDAV 同步文件地址")?;
-    let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-    if !(url.scheme() == "https" || (local && url.scheme() == "http")) ||
-        url.host_str().is_none() || !url.username().is_empty() || url.password().is_some() ||
-        url.fragment().is_some() || url.path().ends_with('/') {
-        return Err("WebDAV 需要 HTTPS 文件地址，账号密码请填在对应输入框".into());
-    }
-    Ok(url)
-}
-
-fn sync_error(error: reqwest::Error) -> String { format!("WebDAV 连接失败（{}）", error.without_url()) }
-
-fn check_response(response: &Response) -> Result<(), String> {
-    let status = response.status();
-    if status.is_success() { Ok(()) }
-    else if status == StatusCode::PRECONDITION_FAILED || status == StatusCode::CONFLICT {
-        Err("云端文件已修改或目录不存在，请重新同步".into())
-    } else { Err(format!("WebDAV 服务返回 HTTP {}", status.as_u16())) }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum Direction { Equal, Upload, Download, Conflict }
-
-fn direction(local: &str, remote: Option<&str>, baseline: Option<&str>, empty: bool) -> Direction {
-    let Some(remote) = remote else { return Direction::Upload; };
-    if local == remote { Direction::Equal }
-    else if baseline == Some(local) || (baseline.is_none() && empty) { Direction::Download }
-    else if baseline == Some(remote) { Direction::Upload }
-    else { Direction::Conflict }
-}
-
-struct Exchange { result: SyncResult, incoming: Option<Value>, baseline: Option<String> }
-
-fn exchange(request: &WebDavRequest, url: Url, data: Value, baseline: Option<String>) -> Result<Exchange, String> {
-    validate_password(&request.passphrase)?;
-    let client = Client::builder().redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(12)).timeout(Duration::from_secs(90))
-        .build().map_err(sync_error)?;
-    let authorize = |builder: reqwest::blocking::RequestBuilder| {
-        if request.username.is_empty() { builder } else { builder.basic_auth(&request.username, Some(&request.password)) }
-    };
-    let response = authorize(client.get(url.clone())).send().map_err(sync_error)?;
-    let (cloud, tag) = if response.status() == StatusCode::NOT_FOUND { (None, None) } else {
-        check_response(&response)?;
-        let etag = response.headers().get(ETAG).cloned().filter(|value|
-            value.to_str().is_ok_and(|value| value.starts_with('"') && value.ends_with('"')));
-        (Some(unseal(&read_package(response)?, &request.passphrase)?), etag)
-    };
-    let local = document_digest(&data)?;
-    let remote = cloud.as_ref().map(document_digest).transpose()?;
-    let empty = data["documents"].as_array().is_some_and(Vec::is_empty)
-        && data["folders"].as_array().is_some_and(Vec::is_empty);
-    let mut way = direction(&local, remote.as_deref(), baseline.as_deref(), empty);
-    if let Some(choice) = &request.choice {
-        if request.expected_local.as_deref() != Some(&local) || request.expected_remote != remote {
-            return Err("同步确认后内容又发生变化，请重新同步".into());
-        }
-        way = match choice.as_str() {
-            "local" => Direction::Upload,
-            "remote" if cloud.is_some() => Direction::Download,
-            _ => return Err("同步选项无效".into()),
-        };
-    }
-
-    let (status, incoming, next_baseline) = match way {
-        Direction::Equal => ("equal", None, Some(local.clone())),
-        Direction::Conflict => ("conflict", None, None),
-        Direction::Download => ("downloaded", cloud, remote.clone()),
-        Direction::Upload => {
-            let mut upload = authorize(client.put(url)).header(CONTENT_TYPE, "application/octet-stream");
-            if remote.is_some() {
-                upload = upload.header(IF_MATCH, tag.ok_or("WebDAV 未提供文件版本标记，无法安全覆盖云端")?);
-            } else {
-                upload = upload.header(IF_NONE_MATCH, "*");
-            }
-            let response = upload.body(seal(&data, &request.passphrase)?).send().map_err(sync_error)?;
-            check_response(&response)?;
-            ("uploaded", None, Some(local.clone()))
-        }
-    };
-    Ok(Exchange {
-        result: SyncResult { status, local_hash: local, remote_hash: remote, baseline_recorded: true },
-        incoming,
-        baseline: next_baseline,
-    })
-}
-
-#[tauri::command]
-pub async fn sync_webdav(
-    app: tauri::AppHandle, state: tauri::State<'_, AppState>, account_id: String, session_token: String, request: WebDavRequest,
-) -> Result<SyncResult, String> {
-    let url = webdav_url(&request.url)?;
-    let dir = data_dir(&app)?;
-    let data = checked_load(&dir, &state, &account_id, &session_token)?;
-    let base = dir.join(format!("{account_id}-{}.sync-state", digest(url.as_str().as_bytes())));
-    let baseline = fs::read_to_string(&base).ok();
-    let mut update = tauri::async_runtime::spawn_blocking(move || exchange(&request, url, data, baseline))
-        .await.map_err(|_| "同步任务中断")??;
-    if let Some(incoming) = update.incoming.as_ref() {
-        replace_library(&dir, &state, &account_id, &session_token, &update.result.local_hash, incoming)?;
-    }
-    if let Some(value) = update.baseline {
-        update.result.baseline_recorded = checked_load(&dir, &state, &account_id, &session_token).is_ok()
-            && atomic_write(&base, value.as_bytes()).is_ok();
-    }
-    Ok(update.result)
 }
 
 #[cfg(test)]
@@ -254,16 +121,4 @@ mod tests {
         assert!(unseal(&package, password).is_err());
     }
 
-    #[test]
-    fn synchronization_never_overwrites_edits_on_both_ends() {
-        assert_eq!(direction("a", None, None, true), Direction::Upload);
-        assert_eq!(direction("a", Some("a"), None, false), Direction::Equal);
-        assert_eq!(direction("a", Some("b"), None, true), Direction::Download);
-        assert_eq!(direction("b", Some("a"), Some("a"), false), Direction::Upload);
-        assert_eq!(direction("a", Some("b"), Some("a"), false), Direction::Download);
-        assert_eq!(direction("a", Some("b"), Some("c"), false), Direction::Conflict);
-        assert_eq!(direction("a", Some("b"), None, false), Direction::Conflict);
-        assert!(webdav_url("http://example.org/vault.zsv").is_err());
-        assert!(webdav_url("https://user:secret@example.org/vault.zsv").is_err());
-    }
 }
