@@ -1,6 +1,6 @@
 [package]
 name = "zerosense-scroll"
-version = "1.1.0"
+version = "1.1.1"
 description = "A private Markdown writing studio"
 authors = ["Zero Sense Scroll"]
 edition = "2021"

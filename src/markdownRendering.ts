@@ -6,7 +6,7 @@ import { katex } from "@mdit/plugin-katex";
 
 type Heading = { id: string; slug: string; label: string; level: number };
 type MarkdownEnvironment = { docId: string; headings: Heading[] };
-const markdown = new MarkdownIt({ html: false, linkify: false })
+const markdown = new MarkdownIt({ html: false, linkify: false, breaks: true })
   .use(footnote)
   .use(mark)
   .use(taskLists, { enabled: false })
