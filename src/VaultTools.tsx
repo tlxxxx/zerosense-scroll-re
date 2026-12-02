@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Archive, X } from "lucide-react";
 import Modal from "./Modal";
 import CloudSync from "./CloudSync";
+import { ExportFormatSelect, type ExportFormat } from "./WritingExport";
 
 type Props = { accountId: string; sessionToken: string; flush: () => Promise<void>; reload: () => Promise<void>; busyRef: MutableRefObject<boolean>; currentId: string; bookId: string; folderId: string; folders: { id: string; title: string }[]; books: { id: string; title: string }[] };
 export default function VaultTools(p: Props) {
@@ -12,7 +13,7 @@ export default function VaultTools(p: Props) {
   const [snapshots, setSnapshots] = useState<string[]>([]);
   const [confirmRestore, setConfirmRestore] = useState("");
   const [scope, setScope] = useState("document");
-  const [format, setFormat] = useState("md");
+  const [format, setFormat] = useState<ExportFormat>("md");
   const [folder, setFolder] = useState(p.folderId);
   const [book, setBook] = useState(p.bookId);
   const [importFolder, setImportFolder] = useState(p.folderId);
@@ -62,7 +63,7 @@ export default function VaultTools(p: Props) {
         <div className="tools-controls"><select aria-label="导出范围" value={scope} onChange={(e) => setScope(e.target.value)}><option value="document">当前文稿 / 章节</option><option value="book">整部小说</option><option value="folder">指定分组</option><option value="all">全部正文</option></select>
           {scope === "book" && <select aria-label="导出作品" value={book} onChange={(e) => setBook(e.target.value)}><option value="">选择小说</option>{p.books.map((b) => <option key={b.id} value={b.id}>{b.title}</option>)}</select>}
           {scope === "folder" && <select aria-label="导出分组" value={folder} onChange={(e) => setFolder(e.target.value)}><option value="">选择分组</option>{p.folders.map((f) => <option key={f.id} value={f.id}>{f.title}</option>)}</select>}
-          <select aria-label="导出格式" value={format} onChange={(e) => setFormat(e.target.value)}><option value="md">Markdown (.md)</option><option value="txt">文本 (.txt)</option><option value="html">网页 (.html)</option></select>
+          <ExportFormatSelect value={format} onChange={setFormat} includeHtml />
           <button className="primary-button" onClick={() => void task(async () => { const target=scope === "book" ? book : scope === "folder" ? folder : p.currentId; if(scope !== "all" && !target) throw Error("请先选择导出内容"); const done=await invoke<boolean>("export_documents", { ...credentials, scope, target, format }); if(done) setNotice("文稿已导出"); })}>导出明文文件</button>
         </div>
       </fieldset>

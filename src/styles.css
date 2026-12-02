@@ -33,6 +33,8 @@
 .app-dialog{padding:0;border:0;border-radius:12px;max-width:calc(100vw - 32px);max-height:calc(100vh - 32px);color:inherit;background:transparent}
 .app-dialog::backdrop{background:#23241f66;backdrop-filter:blur(3px)}
 .app-dialog .recovery-dialog,.app-dialog .vault-tools-dialog{max-width:100%}
+.writing-export-dialog{width:440px}
+.writing-export-dialog .tools-description{overflow-wrap:anywhere}
 .dialog-actions{display:flex;justify-content:flex-end;gap:8px}
 .dialog-actions button{width:auto;height:38px}
 .dialog-actions button:disabled,.auth-submit:disabled{opacity:.55;cursor:default}

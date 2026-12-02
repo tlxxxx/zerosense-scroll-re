@@ -70,25 +70,25 @@ fn title(entry: &Value) -> &str {
     }
 }
 fn body(entry: &Value) -> &str { entry["body"].as_str().unwrap_or("") }
-fn select_documents(data: &Value, scope: &str, target: &str) -> Result<Vec<Value>, String> {
+fn select_documents<'a>(data: &'a Value, scope: &str, target: &str) -> Result<Vec<&'a Value>, String> {
     let docs = data["documents"].as_array().ok_or("文库格式无效")?;
     let selected: Vec<_> = match scope {
         "document" | "book" => {
             let entry = docs.iter().find(|d| d["id"] == target).ok_or("文稿不存在")?;
-            if entry["kind"] == "book" { docs.iter().filter(|d| d["bookId"] == target).cloned().collect() }
+            if entry["kind"] == "book" { docs.iter().filter(|d| d["kind"] == "chapter" && d["bookId"] == target).collect() }
             else if scope == "book" { return Err("小说作品不存在".into()); }
-            else { vec![entry.clone()] }
+            else { vec![entry] }
         },
         "folder" => {
             let books: Vec<_> = docs.iter().filter(|d| d["kind"] == "book" && d["folderId"] == target).map(|d| d["id"].clone()).collect();
-            docs.iter().filter(|d| d["kind"] != "book" && (d["folderId"] == target || books.contains(&d["bookId"]))).cloned().collect()
+            docs.iter().filter(|d| d["kind"] != "book" && (d["folderId"] == target || books.contains(&d["bookId"]))).collect()
         },
-        "all" => docs.iter().filter(|d| d["kind"] != "book").cloned().collect(),
+        "all" => docs.iter().filter(|d| d["kind"] != "book").collect(),
         _ => return Err("导出范围无效".into()),
     };
     if selected.is_empty() { return Err("此范围没有可导出的正文".into()); } Ok(selected)
 }
-fn export_text(entries: &[Value], format: &str, book_title: Option<&str>) -> Result<String, String> {
+fn export_text(entries: &[&Value], format: &str, book_title: Option<&str>) -> Result<String, String> {
     let heading = if book_title.is_some() { "##" } else { "#" };
     let chapters = entries.iter().map(|d| format!("{heading} {}\n\n{}", title(d), body(d))).collect::<Vec<_>>().join("\n\n---\n\n");
     let markdown = match book_title { Some(name) => format!("# {name}\n\n{chapters}"), None => chapters };
@@ -112,21 +112,40 @@ fn export_text(entries: &[Value], format: &str, book_title: Option<&str>) -> Res
         _ => Err("导出格式无效".into()),
     }
 }
+fn prepare_export(data: &Value, scope: &str, target: &str, format: &str) -> Result<(String, Vec<u8>), String> {
+    let entries = select_documents(data, scope, target)?;
+    let book_title = if matches!(scope, "document" | "book") {
+        data["documents"].as_array().into_iter().flatten()
+            .find(|entry| entry["kind"] == "book" && entry["id"] == target).map(title)
+    } else { None };
+    let export_title = book_title.unwrap_or_else(|| match scope {
+        "document" => title(entries[0]),
+        "folder" => data["folders"].as_array().into_iter().flatten()
+            .find(|folder| folder["id"] == target).map(title).unwrap_or("分组文稿"),
+        _ => "零感卷轴导出",
+    });
+    let content = if format == "html" || (book_title.is_none() && matches!(format, "md" | "txt")) {
+        export_text(&entries, format, book_title)?.into_bytes()
+    } else {
+        let chapters: Vec<_> = entries.iter().map(|entry| book_export::Chapter {
+            title: title(entry),
+            body: body(entry),
+        }).collect();
+        book_export::render(format, export_title, &chapters, book_title.is_some())?
+    };
+    Ok((book_export::filename(export_title, format), content))
+}
 #[tauri::command]
 pub async fn export_documents(app: tauri::AppHandle, state: tauri::State<'_, AppState>, account_id: String, session_token: String, scope: String, target: String, format: String) -> Result<bool, String> {
-    let mime = match format.as_str() { "md" => "text/markdown", "txt" => "text/plain", "html" => "text/html", _ => return Err("导出格式无效".into()) };
-    let content = {
+    let mime = book_export::mime(&format)?;
+    let data = {
         let active = state.0.lock().map_err(|_| "账户状态不可用")?;
         let session = active.as_ref().ok_or("请先登录")?; verify_session(session, &account_id, &session_token)?;
-        let data = load(&data_dir(&app)?, session)?;
-        let entries = select_documents(&data, &scope, &target)?;
-        let book_title = if scope == "book" || scope == "document" {
-            data["documents"].as_array().into_iter().flatten()
-                .find(|entry| entry["kind"] == "book" && entry["id"] == target).map(title)
-        } else { None };
-        export_text(&entries, &format, book_title)?
+        load(&data_dir(&app)?, session)?
     };
-    files::save(&app, &format!("零感卷轴导出.{format}"), mime, content.as_bytes()).await
+    let (filename, content) = tauri::async_runtime::spawn_blocking(move || prepare_export(&data, &scope, &target, &format))
+        .await.map_err(|_| "导出任务失败")??;
+    files::save(&app, &filename, mime, &content).await
 }
 fn collect_files(path: &Path, files: &mut Vec<PathBuf>, depth: usize) -> Result<(), String> {
     if depth > 20 { return Err("目录层级超过 20 层".into()); }
@@ -184,6 +203,71 @@ mod tests {
         assert!(html.contains("<h2>第一章</h2>"));
         assert!(html.contains("<strong>中文</strong>"));
         assert!(!html.contains("<script>"));
+    }
+    #[test]
+    fn book_exports_keep_chapter_order_and_reader_navigation() {
+        use std::io::{Cursor, Read};
+
+        let mut data = library();
+        data["documents"][0]["title"] = json!("灯塔 & 海");
+        data["documents"][1]["title"] = json!("序章 [潮声]");
+        data["documents"][1]["body"] = json!("风吹过海面。**中文**\n\n段落标题\n---\n\n# 夜晚\n\n- [x] 点灯\n\n脚注[^a]。\n\n[^a]: 一行脚注\n\n~~~text\n# 代码里的井号");
+        let docs = data["documents"].as_array_mut().unwrap();
+        docs.push(json!({"kind":"note", "id":"note", "title":"独立文稿", "body":"不属于小说"}));
+        docs.push(json!({"kind":"chapter", "id":"next", "title":"第二章归港", "bookId":"book",
+            "body": "船从雾里出现，沿着灯塔的指引回到岸边。\n\n".repeat(120) + "<!-- 草稿标记"}));
+        docs.push(json!({"kind":"chapter", "id":"end", "title":"尾声", "bookId":"book", "body":""}));
+
+        let (filename, txt) = prepare_export(&data, "book", "book", "txt").unwrap();
+        assert_eq!(filename, "灯塔 & 海.txt");
+        assert!(book_export::filename(&"小说".repeat(100), "epub").len() < 255);
+        assert_eq!(book_export::filename("CON.小说", "docx"), "_CON.小说.docx");
+        let txt = String::from_utf8(txt).unwrap();
+        assert!(txt.starts_with("灯塔 & 海\n\n第1章 序章 [潮声]\n\n风吹过海面。中文"));
+        assert!(txt.contains("\n第二章 归港\n"));
+        assert!(txt.ends_with("\n第3章 尾声\n"));
+        assert!(!txt.contains("独立文稿"));
+
+        let (_, markdown) = prepare_export(&data, "document", "book", "md").unwrap();
+        let markdown = String::from_utf8(markdown).unwrap();
+        assert!(markdown.contains("### 夜晚\n") && markdown.contains("#### 段落标题\n"));
+        assert!(markdown.contains("~~~text\n# 代码里的井号\n~~~\n"));
+        assert!(markdown.contains("~~~html\n<!-- 草稿标记\n~~~\n"));
+        use pulldown_cmark::{Event, HeadingLevel, Parser, Tag};
+        let chapter_count = Parser::new(&markdown).filter(|event| matches!(event,
+            Event::Start(Tag::Heading { level: HeadingLevel::H2, .. })
+        )).count();
+        assert_eq!(chapter_count, 3);
+
+        let (_, epub) = prepare_export(&data, "book", "book", "epub").unwrap();
+        let mut archive = zip::ZipArchive::new(Cursor::new(epub)).unwrap();
+        {
+            let mimetype = archive.by_index(0).unwrap();
+            assert_eq!(mimetype.name(), "mimetype");
+            assert_eq!(mimetype.compression(), zip::CompressionMethod::Stored);
+        }
+        let mut part = String::new();
+        archive.by_name("EPUB/nav.xhtml").unwrap().read_to_string(&mut part).unwrap();
+        assert!(part.find("chapter-1.xhtml#chapter-1").unwrap() < part.find("chapter-2.xhtml#chapter-2").unwrap());
+        assert!(part.contains("chapter-3.xhtml#chapter-3"));
+        part.clear();
+        archive.by_name("EPUB/chapter-1.xhtml").unwrap().read_to_string(&mut part).unwrap();
+        assert!(part.contains("<strong>中文</strong>"));
+        assert!(part.contains("href=\"#note-1\""));
+
+        let (_, docx) = prepare_export(&data, "book", "book", "docx").unwrap();
+        let mut archive = zip::ZipArchive::new(Cursor::new(docx)).unwrap();
+        part.clear();
+        archive.by_name("word/document.xml").unwrap().read_to_string(&mut part).unwrap();
+        assert_eq!(part.matches(r#"w:val="Heading1""#).count(), 3);
+        assert_eq!(part.matches("<w:pageBreakBefore/>").count(), 2);
+        part.clear();
+        archive.by_name("word/styles.xml").unwrap().read_to_string(&mut part).unwrap();
+        assert!(part.contains(r#"<w:outlineLvl w:val="0"/>"#));
+
+        let (_, pdf) = prepare_export(&data, "book", "book", "pdf").unwrap();
+        assert!(pdf.starts_with(b"%PDF-"));
+        assert!(pdf.windows(b"/Outlines".len()).any(|bytes| bytes == b"/Outlines"));
     }
     #[test] fn batch_import_preserves_utf8_and_assigns_book() {
         let temp=tempfile::tempdir().unwrap(); let file=temp.path().join("第二章.md");fs::write(&file,"中文\n**bold**").unwrap();

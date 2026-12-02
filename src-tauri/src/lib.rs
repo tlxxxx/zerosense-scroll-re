@@ -8,6 +8,7 @@ use std::{fs, io::Write, path::PathBuf, sync::Mutex};
 use tauri::Manager;
 use zeroize::Zeroizing;
 mod transfer;
+mod book_export;
 mod files;
 mod sync;
 

@@ -7,6 +7,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useVaultSave } from "./useVaultSave";
 import { mobile } from "./platform";
 import VaultTools from "./VaultTools";
+import WritingExport from "./WritingExport";
 import Modal from "./Modal";
 import MarkdownGuide from "./MarkdownGuide";
 import MarkdownReading from "./MarkdownReading";
@@ -381,6 +382,10 @@ export default function App() {
             <span className="toolbar-divider" />
             {hasBody && !reading && <button className="tool-button markdown-guide-button" aria-label="Markdown 语法速查" title={keyHint("Markdown 语法速查", "guide")} onClick={openGuide}><CodeXml size={15} /><span>Markdown</span></button>}
             <button className="tool-button" title="快捷键" onClick={() => setSettings("shortcuts")}><Command size={16} /></button>
+            {sessionAccountId && sessionToken && <WritingExport key={current.id} accountId={sessionAccountId} sessionToken={sessionToken}
+              entry={current} book={current.kind === "book" ? { id: current.id, title: entryTitle(current) }
+                : bookForChapter && { id: bookForChapter.id, title: entryTitle(bookForChapter) }}
+              flush={flush} busyRef={transferBusy} notify={notify} />}
             {!reading && <button className="tool-button" title={`重命名${entryLabels[current.kind]}`} onClick={() => rename(current)}><Pencil size={16} /></button>}
             {hasBody && <button className={`tool-button page-compare-switch ${comparing ? "tool-on" : ""}`} role="switch" aria-label="分页对照" aria-checked={comparing} title={keyHint("分页对照", "compare")} onClick={toggleComparison}><PanelsTopLeft size={16} /></button>}
           </div>
